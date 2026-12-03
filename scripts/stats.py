@@ -7,7 +7,6 @@ import json
 import os
 import sys
 import urllib.request
-from datetime import date, timedelta
 from html import escape
 
 LOGIN = os.environ.get("PROFILE_LOGIN", "sajid67683")
@@ -65,22 +64,7 @@ def fetch():
     return body["data"]["user"]
 
 
-def streaks(days):
-    """Current and longest daily streaks over the calendar's year."""
-    longest = run = 0
-    for d in days:
-        run = run + 1 if d["contributionCount"] > 0 else 0
-        longest = max(longest, run)
-    current = 0
-    today = date.today().isoformat()
-    for i, d in enumerate(reversed(days)):
-        if d["contributionCount"] > 0:
-            current += 1
-        elif i == 0 and d["date"] == today:
-            continue  # today isn't over yet
-        else:
-            break
-    return current, longest
+SKIP_LANGS = {"HTML", "CSS", "SCSS", "Mako", "Jinja", "Procfile", "Batchfile", "Dockerfile", "Makefile"}
 
 
 def card(width, height, theme, title, body):
@@ -105,13 +89,13 @@ def stats_svg(u, theme):
     t = THEMES[theme]
     c = u["contributionsCollection"]
     days = [d for w in c["contributionCalendar"]["weeks"] for d in w["contributionDays"]]
-    current, longest = streaks(days)
+    active = sum(1 for d in days if d["contributionCount"] > 0)
     rows = [
         ("Public commits", c["totalCommitContributions"]),
         ("Private contributions", c["restrictedContributionsCount"]),
         ("Pull requests", c["totalPullRequestContributions"]),
         ("Public repositories", u["repositories"]["totalCount"]),
-        ("Longest streak", f"{longest} days"),
+        ("Active days", active),
     ]
     body = []
     for i, (label, value) in enumerate(rows):
@@ -123,17 +107,14 @@ def stats_svg(u, theme):
             f'<text x="250" y="{y}" class="v" text-anchor="end">{value}</text></g>'
         )
     total = c["contributionCalendar"]["totalContributions"]
-    # ring showing the current streak against the longest
-    r, cx, cy = 52, 380, 112
-    circ = 2 * 3.14159 * r
-    frac = (current / longest) if longest else 0
+    # gradient ring around the year's total
+    r, cx, cy = 54, 380, 112
     body.append(
-        f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{t["track"]}" stroke-width="9"/>'
-        f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="{t["accent"]}" stroke-width="9" stroke-linecap="round" '
-        f'stroke-dasharray="{circ * frac:.1f} {circ:.1f}" transform="rotate(-90 {cx} {cy})"/>'
+        f'<defs><linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0" stop-color="{t["title"]}"/><stop offset="1" stop-color="{t["accent"]}"/></linearGradient></defs>'
+        f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="none" stroke="url(#ring)" stroke-width="8"/>'
         f'<text x="{cx}" y="{cy + 6}" class="big" text-anchor="middle">{total}</text>'
         f'<text x="{cx}" y="{cy + 26}" class="l" text-anchor="middle" style="font-size:11px">contributions</text>'
-        f'<text x="{cx}" y="{cy + 76}" class="l" text-anchor="middle">current streak: {current} days</text>'
     )
     return card(495, 200, theme, "GitHub activity, past year", "\n".join(body))
 
@@ -144,10 +125,12 @@ def langs_svg(u, theme):
     for repo in u["repositories"]["nodes"]:
         for e in repo["languages"]["edges"]:
             n = e["node"]["name"]
+            if n in SKIP_LANGS:
+                continue
             sizes[n] = sizes.get(n, 0) + e["size"]
             colors[n] = e["node"]["color"] or t["muted"]
     total = sum(sizes.values()) or 1
-    top = sorted(sizes.items(), key=lambda kv: -kv[1])[:6]
+    top = [kv for kv in sorted(sizes.items(), key=lambda kv: -kv[1])[:6] if kv[1] / total >= 0.005]
     other = total - sum(s for _, s in top)
     if other > 0:
         top.append(("Other", other))
@@ -169,7 +152,7 @@ def langs_svg(u, theme):
             f'<text x="{x + 14}" y="{y}" class="v" style="font-weight:600;font-size:13px">{escape(name)}</text>'
             f'<text x="{x + 200}" y="{y}" class="l" text-anchor="end">{100 * size / total:.1f}%</text></g>'
         )
-    return card(495, 200, theme, "Languages in public repositories", "\n".join(body))
+    return card(495, 200, theme, "Top languages (public repositories)", "\n".join(body))
 
 
 def main():
